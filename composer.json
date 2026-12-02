@@ -1,11 +1,11 @@
 {
     "name": "friendly/mautic-content-block-bundle",
-    "description": "Saved reusable content blocks for the Mautic 5 GrapesJS builder",
+    "description": "Saved reusable content blocks for the Mautic 5, 6 and 7 GrapesJS builder",
     "type": "mautic-plugin",
     "version": "1.0.0",
     "require": {
         "php": ">=8.2.0 <8.6",
-        "mautic/core-lib": "^7.0"
+        "mautic/core-lib": "^5.0 || ^6.0 || ^7.0"
     },
     "autoload": {
         "psr-4": {

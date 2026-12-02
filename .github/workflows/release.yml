@@ -1,0 +1,77 @@
+name: Make release
+
+# Actions -> Make release -> Run workflow (branch: develop) -> enter the tag.
+# Tags the selected develop commit, builds <Bundle>-<tag>.zip without Tests/ and
+# publishes a GitHub release with that zip attached.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. 7.1.1 (must match 'version' in Config/config.php)"
+        required: true
+      prerelease:
+        description: "Mark as pre-release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Only from develop
+        if: github.ref != 'refs/heads/develop'
+        run: |
+          echo "::error::Run this workflow on the develop branch (selected: ${GITHUB_REF_NAME})."
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check tag
+        run: |
+          if ! [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a version like 7.1.1 or v7.1.1."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag '$TAG' already exists."
+            exit 1
+          fi
+
+          # Tag 7.1 matches version 7.1.0; a leading v is ignored.
+          normalize() { local v="${1#v}"; while [[ "$(tr -cd . <<<"$v")" != ".." ]]; do v="$v.0"; done; echo "$v"; }
+          version=$(php -r 'echo (require "Config/config.php")["version"];')
+          if [[ "$(normalize "$TAG")" != "$(normalize "$version")" ]]; then
+            echo "::error::Tag '$TAG' does not match version '$version' in Config/config.php. Bump the version on develop first."
+            exit 1
+          fi
+
+      - name: Build zip
+        run: |
+          bundle=$(jq -r '.extra["install-directory-name"]' composer.json)
+          zip_name="${bundle}-${TAG}.zip"
+          mkdir build
+          # git archive ships committed files only (no .git, no node_modules).
+          git archive --prefix="${bundle}/" HEAD | tar -x -C build
+          rm -rf "build/${bundle}/Tests" "build/${bundle}/.github"
+          (cd build && zip -qr "../${zip_name}" "${bundle}")
+          unzip -l "${zip_name}" | tail -1
+          echo "ZIP_NAME=${zip_name}" >> "$GITHUB_ENV"
+
+      - name: Create release
+        run: |
+          gh release create "$TAG" "$ZIP_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes \
+            ${{ inputs.prerelease && '--prerelease' || '' }}

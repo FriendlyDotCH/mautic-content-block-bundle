@@ -1,7 +1,7 @@
 # MauticContentBlockBundle
 
 ## Development
-Reusable, saved content blocks for the Mautic 5/7 GrapesJS page and email builder.
+Reusable, saved content blocks for the Mautic 5/6/7 GrapesJS page and email builder.
 
 Editors can save a selection from the GrapesJS canvas as a named block (with an
 optional icon/thumbnail and category), then reuse it across other emails and
@@ -14,8 +14,8 @@ gated by the plugin's own permissions (`contentBlock:blocks:*`).
 
 ## Requirements
 
-- Mautic **7.0** (`mautic/core-lib: ^7.0`)
-- PHP **8.2 – 8.5**
+- Mautic **5**, **6** or **7** (`mautic/core-lib: ^5.0 || ^6.0 || ^7.0`). Developed on Mautic 7, checked on Mautic 5.2.12.
+- PHP **8.2 – 8.5**. Mautic 5 itself supports PHP up to 8.3, so on Mautic 5 use PHP 8.2 or 8.3.
 - Node.js (for building the GrapesJS plugin assets, see below)
 
 ## Installing
@@ -45,7 +45,7 @@ directory, making sure the directory name is exactly
 
 ```bash
 cd <mautic-root>/plugins
-git clone git@github.com:friendly/mautic-content-block-bundle.git MauticContentBlockBundle
+git clone git@github.com:FriendlyDotCH/mautic-content-block-bundle.git MauticContentBlockBundle
 ```
 
 ### Enable the plugin (both options)
@@ -69,6 +69,22 @@ git clone git@github.com:friendly/mautic-content-block-bundle.git MauticContentB
 If you're using the DDEV-based Mautic setup (`ddev start` from the Mautic
 root), run the commands above with `ddev exec` (or `ddev ssh` first), e.g.
 `ddev exec bin/console mautic:plugins:install`.
+
+## Releasing
+
+Releases are made from `develop` with the **Make release** workflow
+(`.github/workflows/release.yml`).
+
+1. On `develop`, raise `'version'` in `Config/config.php` to the new version, commit and push.
+2. GitHub → **Actions** → **Make release** → **Run workflow** → branch `develop` → enter the tag
+   (for example `7.1.1`) → **Run workflow**.
+
+The tag must equal the version in `Config/config.php` (`7.1` matches `7.1.0`; a leading `v` is
+ignored), must not exist yet, and the workflow refuses to run from any branch other than `develop`.
+It tags the selected commit, builds `MauticContentBlockBundle-<tag>.zip` and publishes a GitHub
+release with that zip attached and notes generated from merged pull requests. The zip unzips
+straight into `plugins/MauticContentBlockBundle/`; it holds the committed files without `Tests/` and
+`.github/`.
 
 ## JavaScript / TypeScript Build
 
@@ -177,7 +193,8 @@ Assets/js/
 Blocks are not in the core **Blocks** panel. They have their own tab in the sidebar's view
 buttons (the stacked-layers icon after Styles / Settings / Layers / Blocks), shown as a
 searchable list of rows rather than tiles, so full names fit and nothing sits below the core
-MJML blocks. Copy blocks are grouped by category once there is more than one; linked blocks
+MJML blocks. Mautic 5's builder has no Settings view, so there the tab sits between Styles and
+Layers. Copy blocks are grouped by category once there is more than one; linked blocks
 follow in their own section with their `{contentblock=<id>}` token, showing their own icon
 with a small chain badge. Drag a row onto the canvas
 as usual; right-click a copy block to edit or delete it; **+** imports MJML.
