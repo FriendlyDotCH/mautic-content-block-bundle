@@ -7,6 +7,8 @@ namespace MauticPlugin\MauticContentBlockBundle\Controller;
 use Mautic\CoreBundle\Controller\AbstractStandardFormController;
 use MauticPlugin\MauticContentBlockBundle\Entity\ContentBlock;
 use MauticPlugin\MauticContentBlockBundle\Model\ContentBlockModel;
+use Symfony\Component\Form\Form;
+use Symfony\Component\Form\FormError;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -63,7 +65,64 @@ class ContentBlockController extends AbstractStandardFormController
 
     public function batchDeleteAction(Request $request): Response
     {
+        $decoded = json_decode((string) $request->query->get('ids', ''), true);
+        if (!is_array($decoded)) {
+            return parent::batchDeleteStandard($request);
+        }
+
+        $allowed = [];
+        foreach ($decoded as $id) {
+            if (!is_int($id) && !(is_string($id) && ctype_digit($id))) {
+                $allowed[] = $id;
+                continue;
+            }
+
+            if ($this->refuseIfLinkedAndInUse((int) $id) instanceof Response) {
+                continue;
+            }
+
+            $allowed[] = (int) $id;
+        }
+
+        $request->query->set('ids', (string) json_encode(array_values($allowed)));
+
         return parent::batchDeleteStandard($request);
+    }
+
+    /**
+     * A linked block that emails still reference cannot become a copy block. The emails would
+     * keep {contentblock=<id>}, and the next send would delete that content.
+     */
+    protected function beforeEntitySave($entity, Form $form, $action, $objectId = null, $isClone = false): bool
+    {
+        if ($isClone || 'edit' !== $action || !$entity instanceof ContentBlock || $entity->isLinked()) {
+            return true;
+        }
+
+        $change = $entity->getChanges()['linked'] ?? null;
+        if ([true, false] !== $change) {
+            return true;
+        }
+
+        $blockId = $entity->getId();
+        if (!is_int($blockId)) {
+            return true;
+        }
+
+        /** @var ContentBlockModel $model */
+        $model  = $this->getModel($this->getModelName());
+        $emails = $model->getRepository()->findEmailsUsingBlock($blockId);
+        if ([] === $emails) {
+            return true;
+        }
+
+        $names = array_map(static fn (array $email): string => $email['name'].' (#'.$email['id'].')', $emails);
+        $form->get('linked')->addError(new FormError($this->translator->trans(
+            'mautic.contentblock.linked.keep',
+            ['%name%' => $entity->getName(), '%count%' => count($emails), '%emails%' => implode(', ', $names)]
+        )));
+
+        return false;
     }
 
     /**
@@ -77,11 +136,11 @@ class ContentBlockController extends AbstractStandardFormController
         $model  = $this->getModel('content_block.content_block');
         $entity = $model->getEntity($objectId);
 
-        if (!$entity instanceof ContentBlock || !$entity->isLinked()) {
+        if (!$entity instanceof ContentBlock) {
             return null;
         }
 
-        $emails = $model->getRepository()->findEmailsUsingBlock($objectId);
+        $emails = $model->emailsUsingLinkedBlock($entity);
         if ([] === $emails) {
             return null;
         }
