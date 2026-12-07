@@ -21,5 +21,8 @@ declare global {
       buildDocument:   (blockMjml: string, theme: { isMjml: boolean; head: string; bodyAttributes: string }) => string;
       extractFragment: (html: string) => string;
     };
+    CbLinkedPreview?: {
+      frame: (doc: Document, html: string) => HTMLIFrameElement;
+    };
   }
 }

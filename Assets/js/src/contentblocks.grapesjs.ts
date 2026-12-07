@@ -7,6 +7,7 @@ import {
   type SvgIconKey,
 } from './common/icons';
 import { NO_THEME, buildDocument, extractFragment, loadMjml, type ThemeParts } from './common/mjml';
+import { linkedPreviewFrame } from './common/preview-html';
 import type { ContentBlock, LinkedBlock } from './types/api';
 import type { GrapesJSEditor, GrapesJSComponent, GrapesJSBlockDefinition } from './types/grapesjs.d';
 
@@ -843,48 +844,61 @@ async function loadLinkedBlocks(): Promise<void> {
 }
 
 // Static (not absolutely positioned) so it never covers the block's own content.
-function badge(text: string, color: string): string {
-  return `<div style="display:inline-block;font:11px/1.6 Arial,sans-serif;color:#fff;` +
-         `background:${color};padding:0 6px;border-bottom-right-radius:3px;` +
-         `pointer-events:none;">${text}</div>`;
+function badge(doc: Document, text: string, color: string): HTMLElement {
+  const el = doc.createElement('div');
+  el.style.cssText =
+    'display:inline-block;font:11px/1.6 Arial,sans-serif;color:#fff;' +
+    `background:${color};padding:0 6px;border-bottom-right-radius:3px;pointer-events:none;`;
+  el.textContent = text;
+  return el;
 }
 
-function frame(inner: string, color: string): string {
-  return `<div class="cb-linked-preview" style="position:relative;outline:1px dashed ${color};` +
-         `outline-offset:-1px;min-height:22px;">${inner}</div>`;
+function frame(doc: Document, color: string, ...children: Node[]): HTMLElement {
+  const el = doc.createElement('div');
+  el.className = 'cb-linked-preview';
+  el.style.cssText =
+    `position:relative;outline:1px dashed ${color};outline-offset:-1px;min-height:22px;`;
+  children.forEach(child => el.appendChild(child));
+  return el;
 }
 
-function renderLinkedPreview(id: string): string {
-  const token = `{contentblock=${escapeHtml(id)}}`;
+function note(doc: Document, text: string): HTMLElement {
+  const el = doc.createElement('div');
+  el.style.cssText = 'padding:8px 12px 10px;font:13px Arial,sans-serif;color:#c0392b;background:#fdecea;';
+  el.textContent = text;
+  return el;
+}
+
+function renderLinkedPreview(doc: Document, id: string): HTMLElement {
+  const token = `{contentblock=${id}}`;
 
   if (linkedBlocks === null) {
-    return frame(badge(`Linked block ${token} – loading…`, '#4e5d9d'), '#4e5d9d');
+    return frame(doc, '#4e5d9d', badge(doc, `Linked block ${token} – loading…`, '#4e5d9d'));
   }
 
   const block = linkedBlocks[id];
   if (!block) {
     return frame(
-      badge(`Linked block ${token} not found or unpublished`, '#c0392b') +
-      '<div style="padding:8px 12px 10px;font:13px Arial,sans-serif;color:#c0392b;background:#fdecea;">' +
-      'This token is removed when the email is sent. Publish the block, or remove this from the email.</div>',
+      doc,
       '#c0392b',
+      badge(doc, `Linked block ${token} not found or unpublished`, '#c0392b'),
+      note(doc, 'This token is removed when the email is sent. Publish the block, or remove this from the email.'),
     );
   }
 
   if (!block.html.trim()) {
     return frame(
-      badge(`Linked block: ${escapeHtml(block.name)} ${token} – no compiled content`, '#c0392b') +
-      '<div style="padding:8px 12px 10px;font:13px Arial,sans-serif;color:#c0392b;background:#fdecea;">' +
-      'Open the block and save it again so its MJML compiles.</div>',
+      doc,
       '#c0392b',
+      badge(doc, `Linked block: ${block.name} ${token} – no compiled content`, '#c0392b'),
+      note(doc, 'Open the block and save it again so its MJML compiles.'),
     );
   }
 
-  const label = `Linked block: ${escapeHtml(block.name)} ${token}` +
+  const label = `Linked block: ${block.name} ${token}` +
                 (linkedEditUrl ? ' · double-click to edit' : '');
 
-  // pointer-events:none stops links inside the preview being followed or selected in the canvas
-  return frame(badge(label, '#4e5d9d') + `<div style="pointer-events:none;">${block.html}</div>`, '#4e5d9d');
+  return frame(doc, '#4e5d9d', badge(doc, label, '#4e5d9d'), linkedPreviewFrame(doc, block.html));
 }
 
 /**
@@ -1006,7 +1020,10 @@ function registerLinkedType(editor: GrapesJSEditor): void {
 
       render(this: { renderAttributes: () => void; el: HTMLElement; model: { get: (k: string) => unknown } }) {
         this.renderAttributes();
-        this.el.innerHTML = renderLinkedPreview(String(this.model.get('cbId')));
+        const root = renderLinkedPreview(this.el.ownerDocument, String(this.model.get('cbId')));
+        this.el.replaceChildren(root);
+        // srcdoc may have loaded before the frame was in the canvas, so measure once it is shown
+        root.querySelector('iframe')?.dispatchEvent(new Event('load'));
         return this;
       },
 
@@ -1078,3 +1095,6 @@ if (document.readyState === 'loading') {
 } else {
   init();
 }
+
+// Exposed for tests (see Tests/js/contentblocks-preview.test.cjs).
+window.CbLinkedPreview = { frame: linkedPreviewFrame };
