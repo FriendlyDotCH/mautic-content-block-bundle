@@ -7,12 +7,16 @@ namespace MauticPlugin\MauticContentBlockBundle\Service;
 use MauticPlugin\MauticContentBlockBundle\DTO\AddBlockRequest;
 use MauticPlugin\MauticContentBlockBundle\DTO\ContentBlockDto;
 use MauticPlugin\MauticContentBlockBundle\Entity\ContentBlock;
+use MauticPlugin\MauticContentBlockBundle\Exception\AjaxException;
+use MauticPlugin\MauticContentBlockBundle\Exception\ApiErrors;
 use MauticPlugin\MauticContentBlockBundle\Model\ContentBlockModel;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 class ContentBlockService
 {
     public function __construct(
         private readonly ContentBlockModel $contentBlockModel,
+        private readonly TranslatorInterface $translator,
     ) {
     }
 
@@ -103,6 +107,19 @@ class ContentBlockService
         $entity = $this->contentBlockModel->getEntity($id);
         if (null === $entity) {
             return false;
+        }
+
+        $emails = $this->contentBlockModel->emailsUsingLinkedBlock($entity);
+        if ([] !== $emails) {
+            $names = array_map(static fn (array $email): string => $email['name'].' (#'.$email['id'].')', $emails);
+            throw new AjaxException(
+                ApiErrors::CONTENT_BLOCK_IN_USE,
+                $this->translator->trans('mautic.contentblock.delete.in_use', [
+                    '%name%'   => $entity->getName(),
+                    '%count%'  => count($emails),
+                    '%emails%' => implode(', ', $names),
+                ])
+            );
         }
 
         $this->contentBlockModel->deleteEntity($entity);

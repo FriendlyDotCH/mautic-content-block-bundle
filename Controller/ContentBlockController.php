@@ -65,6 +65,27 @@ class ContentBlockController extends AbstractStandardFormController
 
     public function batchDeleteAction(Request $request): Response
     {
+        $decoded = json_decode((string) $request->query->get('ids', ''), true);
+        if (!is_array($decoded)) {
+            return parent::batchDeleteStandard($request);
+        }
+
+        $allowed = [];
+        foreach ($decoded as $id) {
+            if (!is_int($id) && !(is_string($id) && ctype_digit($id))) {
+                $allowed[] = $id;
+                continue;
+            }
+
+            if ($this->refuseIfLinkedAndInUse((int) $id) instanceof Response) {
+                continue;
+            }
+
+            $allowed[] = (int) $id;
+        }
+
+        $request->query->set('ids', (string) json_encode(array_values($allowed)));
+
         return parent::batchDeleteStandard($request);
     }
 
@@ -115,11 +136,11 @@ class ContentBlockController extends AbstractStandardFormController
         $model  = $this->getModel('content_block.content_block');
         $entity = $model->getEntity($objectId);
 
-        if (!$entity instanceof ContentBlock || !$entity->isLinked()) {
+        if (!$entity instanceof ContentBlock) {
             return null;
         }
 
-        $emails = $model->getRepository()->findEmailsUsingBlock($objectId);
+        $emails = $model->emailsUsingLinkedBlock($entity);
         if ([] === $emails) {
             return null;
         }

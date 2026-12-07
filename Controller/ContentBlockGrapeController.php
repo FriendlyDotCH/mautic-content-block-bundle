@@ -177,6 +177,11 @@ class ContentBlockGrapeController extends AjaxController
                 'id'      => $id,
                 'success' => true,
             ]);
+        } catch (AjaxException $e) {
+            return $this->sendJsonResponse([
+                'error'   => $e->getDescription(),
+                'success' => false,
+            ], Response::HTTP_CONFLICT);
         } catch (\Throwable $e) {
             $this->mauticLogger->error('ContentBlock deleteBlock failed: '.$e->getMessage());
 

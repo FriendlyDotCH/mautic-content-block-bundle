@@ -75,6 +75,50 @@ class ContentBlockModel extends FormModel
         parent::saveEntity($entity, $unlock);
     }
 
+    /**
+     * Emails that would lose this block's content if it were deleted. Copy blocks have none:
+     * their MJML already lives in the email.
+     *
+     * @return array<int, array{id: int, name: string, published: bool, type: string}>
+     */
+    public function emailsUsingLinkedBlock(ContentBlock $block): array
+    {
+        if (!$block->isLinked()) {
+            return [];
+        }
+
+        $blockId = $block->getId();
+        if (!is_int($blockId)) {
+            return [];
+        }
+
+        return $this->getRepository()->findEmailsUsingBlock($blockId);
+    }
+
+    public function deleteEntity($entity): void
+    {
+        if ($entity instanceof ContentBlock && [] !== $this->emailsUsingLinkedBlock($entity)) {
+            return;
+        }
+
+        parent::deleteEntity($entity);
+    }
+
+    public function deleteEntities($ids): array
+    {
+        $deletable = [];
+        foreach ($ids as $id) {
+            $entity = $this->getEntity($id);
+            if ($entity instanceof ContentBlock && [] !== $this->emailsUsingLinkedBlock($entity)) {
+                continue;
+            }
+
+            $deletable[] = $id;
+        }
+
+        return parent::deleteEntities($deletable);
+    }
+
     public function getRepository(): ContentBlockRepository
     {
         /** @var ContentBlockRepository */
