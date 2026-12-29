@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MauticPlugin\MauticContentBlockBundle\DTO;
 
+use MauticPlugin\MauticContentBlockBundle\Enum\BlockType;
+
 class AddBlockRequest implements SerializableDtoInterface
 {
     private string $name;
@@ -12,6 +14,7 @@ class AddBlockRequest implements SerializableDtoInterface
     private bool $linked          = false;
     private ?string $compiledHtml = null;
     private ?string $theme        = null;
+    private BlockType $blockType  = BlockType::MJML;
 
     public function getName(): string
     {
@@ -45,6 +48,18 @@ class AddBlockRequest implements SerializableDtoInterface
     public function setIcon(?string $icon): self
     {
         $this->icon = $icon;
+
+        return $this;
+    }
+
+    public function getBlockType(): BlockType
+    {
+        return $this->blockType;
+    }
+
+    public function setBlockType(BlockType $blockType): self
+    {
+        $this->blockType = $blockType;
 
         return $this;
     }
@@ -92,6 +107,7 @@ class AddBlockRequest implements SerializableDtoInterface
     {
         return [
             'name'        => $this->name,
+            'blockType'   => $this->blockType->value,
             'htmlContent' => $this->htmlContent,
             'icon'        => $this->icon,
             'linked'      => $this->linked,

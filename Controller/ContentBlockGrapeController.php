@@ -7,6 +7,7 @@ namespace MauticPlugin\MauticContentBlockBundle\Controller;
 use Mautic\CoreBundle\Controller\AjaxController;
 use Mautic\CoreBundle\Helper\InputHelper;
 use Mautic\CoreBundle\Security\Permissions\CorePermissions;
+use MauticPlugin\MauticContentBlockBundle\Enum\BlockType;
 use MauticPlugin\MauticContentBlockBundle\Exception\AjaxException;
 use MauticPlugin\MauticContentBlockBundle\Exception\ApiErrors;
 use MauticPlugin\MauticContentBlockBundle\Service\ContentBlockRequestService;
@@ -41,14 +42,25 @@ class ContentBlockGrapeController extends AjaxController
             ], Response::HTTP_FORBIDDEN);
         }
 
+        // Builder scripts cached from before 7.2 send no type and only know MJML.
+        $type      = $request->query->all()['type'] ?? BlockType::MJML->value;
+        $blockType = is_string($type) ? BlockType::tryFrom($type) : null;
+        if (null === $blockType) {
+            return $this->sendJsonResponse([
+                'error'   => ApiErrors::CONTENT_BLOCK_VALIDATION_ERROR,
+                'success' => false,
+            ], Response::HTTP_BAD_REQUEST);
+        }
+
         try {
             $this->mauticLogger->info('method: getBlocksAction');
-            $args                = [];
-            $args['start']       = $request->request->get('start', 0);
-            $args['limit']       = $request->request->get('limit', 100);
-            $args['isPublished'] = $request->request->get('isPublished', true);
 
-            $rows = $this->contentBlockService->getBlocks($args);
+            $rows = $this->contentBlockService->getBlocks([
+                'start'       => 0,
+                'limit'       => 100,
+                'isPublished' => true,
+                'blockType'   => $blockType,
+            ]);
             $data = $this->contentBlockSerializer->serializeCollection($rows);
 
             return $this->sendJsonResponse([
@@ -121,10 +133,13 @@ class ContentBlockGrapeController extends AjaxController
         try {
             $this->mauticLogger->info('method: patchBlockAction');
 
-            $dto = $this->contentBlockRequestService->parseAddBlockPayload($request->getContent());
-            $this->contentBlockRequestService->validateAddBlockPayload($dto, $id);
-
-            $updated = $this->contentBlockService->updateBlock($id, $dto);
+            $dto     = $this->contentBlockRequestService->parseAddBlockPayload($request->getContent());
+            $block   = $this->contentBlockService->findBlock($id);
+            $updated = null;
+            if (null !== $block) {
+                $this->contentBlockRequestService->validateAddBlockPayload($dto, $block);
+                $updated = $this->contentBlockService->updateBlock($id, $dto);
+            }
 
             if (null === $updated) {
                 return $this->sendJsonResponse([

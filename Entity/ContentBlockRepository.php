@@ -9,6 +9,7 @@ use Doctrine\ORM\Query\Expr\Join;
 use Mautic\CoreBundle\Entity\CommonRepository;
 use Mautic\EmailBundle\Entity\Email;
 use MauticPlugin\GrapesJsBuilderBundle\Entity\GrapesJsBuilder;
+use MauticPlugin\MauticContentBlockBundle\Enum\BlockType;
 
 /**
  * @extends CommonRepository<ContentBlock>
@@ -36,12 +37,14 @@ class ContentBlockRepository extends CommonRepository
         return 'cb';
     }
 
-    public function nameExists(string $name, ?int $excludeId = null): bool
+    public function nameExists(string $name, BlockType $blockType, ?int $excludeId = null): bool
     {
         $qb = $this->createQueryBuilder('cb')
             ->select('1')
             ->where('cb.name = :name')
+            ->andWhere('cb.blockType = :blockType')
             ->setParameter('name', $name)
+            ->setParameter('blockType', $blockType->value)
             ->setMaxResults(1);
 
         if (null !== $excludeId) {

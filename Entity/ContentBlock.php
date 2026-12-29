@@ -9,6 +9,7 @@ use Doctrine\ORM\Mapping as ORM;
 use Mautic\CategoryBundle\Entity\Category;
 use Mautic\CoreBundle\Doctrine\Mapping\ClassMetadataBuilder;
 use Mautic\CoreBundle\Entity\FormEntity;
+use MauticPlugin\MauticContentBlockBundle\Enum\BlockType;
 use Symfony\Bridge\Doctrine\Validator\Constraints\UniqueEntity;
 use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
@@ -18,11 +19,18 @@ use Symfony\Component\Validator\Mapping\ClassMetadata;
 #[ORM\Table(name: 'friendly_content_blocks')]
 class ContentBlock extends FormEntity
 {
+    public const CONTENT_MAX_LENGTH = 100000;
+
     private ?int $id = null;
 
     private string $name = '';
 
     private ?Category $category = null;
+
+    /**
+     * BlockType value. Kept as a string because Mautic's change tracking cannot handle enums.
+     */
+    private string $blockType = BlockType::MJML->value;
 
     private string $htmlContent = '';
 
@@ -64,6 +72,12 @@ class ContentBlock extends FormEntity
 
         $builder->addCategory();
 
+        $builder->createField('blockType', Types::STRING)
+            ->columnName('block_type')
+            ->length(10)
+            ->option('default', BlockType::MJML->value)
+            ->build();
+
         $builder->createField('htmlContent', Types::TEXT)
             ->columnName('html_content')
             ->build();
@@ -99,9 +113,30 @@ class ContentBlock extends FormEntity
     public static function loadValidatorMetadata(ClassMetadata $metadata): void
     {
         $metadata->addConstraint(new UniqueEntity([
-            'fields'  => ['name'],
-            'message' => 'mautic.contentblock.validation.name_not_unique',
+            'fields'    => ['name', 'blockType'],
+            'errorPath' => 'name',
+            'message'   => 'mautic.contentblock.validation.name_not_unique',
         ]));
+
+        $metadata->addConstraint(new Callback(static function (self $block, ExecutionContextInterface $context): void {
+            $type = $block->getBlockType();
+
+            if ($block->isLinked()) {
+                // Linked MJML blocks may hold plain HTML: they were never checked for MJML tags.
+                if (BlockType::HTML === $type) {
+                    $context->buildViolation('mautic.contentblock.validation.html_not_linked')
+                        ->atPath('linked')->addViolation();
+                }
+
+                return;
+            }
+
+            $content = $block->getHtmlContent();
+            if ('' !== trim($content) && $type !== BlockType::fromContent($content)) {
+                $context->buildViolation('mautic.contentblock.validation.content_not_'.$type->value)
+                    ->atPath('htmlContent')->addViolation();
+            }
+        }));
 
         // A linked block is injected at send time, so its compiled HTML must exist. The browser
         // compiles it on save; empty here means MJML compilation failed or JavaScript did not run.
@@ -147,6 +182,21 @@ class ContentBlock extends FormEntity
     {
         $this->isChanged('category', $category);
         $this->category = $category;
+
+        return $this;
+    }
+
+    public function getBlockType(): BlockType
+    {
+        return BlockType::from($this->blockType);
+    }
+
+    public function setBlockType(BlockType $blockType): self
+    {
+        if ($this->blockType !== $blockType->value) {
+            $this->addChange('blockType', [$this->blockType, $blockType->value]);
+        }
+        $this->blockType = $blockType->value;
 
         return $this;
     }

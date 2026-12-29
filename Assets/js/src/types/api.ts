@@ -1,5 +1,9 @@
+/** Mirrors Enum/BlockType.php. */
+export type BlockType = 'mjml' | 'html';
+
 export interface ContentBlock {
   id:          number;
+  blockType:   BlockType;
   name:        string;
   icon:        string | null;
   category:    string | null;
@@ -22,7 +26,7 @@ export type LinkedResponse =
   | { success: true;  blocks: Record<string, LinkedBlock>; editUrl: string | null }
   | { success: false; error: string };
 
-/** GET /s/content-blocks/editor */
+/** GET /s/content-blocks/editor?type=mjml|html */
 export type ListResponse =
   | { success: true;  blocks: ContentBlock[] }
   | { success: false; error: string };
@@ -30,6 +34,7 @@ export type ListResponse =
 /** POST /s/content-blocks/editor — request body */
 export interface SaveRequest {
   name:        string;
+  blockType:   BlockType;
   icon:        string;   // empty string = no icon
   htmlContent: string;
 }

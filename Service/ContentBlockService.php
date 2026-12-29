@@ -7,6 +7,7 @@ namespace MauticPlugin\MauticContentBlockBundle\Service;
 use MauticPlugin\MauticContentBlockBundle\DTO\AddBlockRequest;
 use MauticPlugin\MauticContentBlockBundle\DTO\ContentBlockDto;
 use MauticPlugin\MauticContentBlockBundle\Entity\ContentBlock;
+use MauticPlugin\MauticContentBlockBundle\Enum\BlockType;
 use MauticPlugin\MauticContentBlockBundle\Exception\AjaxException;
 use MauticPlugin\MauticContentBlockBundle\Exception\ApiErrors;
 use MauticPlugin\MauticContentBlockBundle\Model\ContentBlockModel;
@@ -25,6 +26,7 @@ class ContentBlockService
         $dto = new ContentBlockDto();
         $dto->setId($entity->getId());
         $dto->setName($entity->getName());
+        $dto->setBlockType($entity->getBlockType());
         $dto->setIcon($entity->getIcon());
         $dto->setCategory($entity->getCategory()?->getTitle());
         $dto->setHtmlContent($entity->getHtmlContent());
@@ -35,7 +37,7 @@ class ContentBlockService
     }
 
     /**
-     * @param array<string, mixed> $args
+     * @param array{start: int, limit: int, isPublished: bool, blockType: BlockType} $args
      *
      * @return ContentBlockDto[]
      */
@@ -43,6 +45,7 @@ class ContentBlockService
         'start'       => 0,
         'limit'       => 100,
         'isPublished' => true,
+        'blockType'   => BlockType::MJML,
     ]): array
     {
         $data = [];
@@ -56,6 +59,11 @@ class ContentBlockService
                         'column' => 'cb.isPublished',
                         'expr'   => 'eq',
                         'value'  => $args['isPublished'],
+                    ],
+                    [
+                        'column' => 'cb.blockType',
+                        'expr'   => 'eq',
+                        'value'  => $args['blockType']->value,
                     ],
                 ],
             ],
@@ -72,6 +80,7 @@ class ContentBlockService
     {
         $entity = $this->contentBlockModel->getEntity();
         $entity->setName($dto->getName());
+        $entity->setBlockType($dto->getBlockType());
         $entity->setHtmlContent($dto->getHtmlContent());
         $entity->setIcon($dto->getIcon());
         $entity->setThumbnail(null);
@@ -84,6 +93,11 @@ class ContentBlockService
         $this->contentBlockModel->saveEntity($entity);
 
         return $this->convertEntityToDto($entity);
+    }
+
+    public function findBlock(int $id): ?ContentBlock
+    {
+        return $this->contentBlockModel->getEntity($id);
     }
 
     public function updateBlock(int $id, AddBlockRequest $dto): ?ContentBlockDto

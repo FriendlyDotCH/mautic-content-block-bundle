@@ -8,6 +8,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Mautic\CoreBundle\Helper\CoreParametersHelper;
 use Mautic\CoreBundle\Helper\UserHelper;
 use Mautic\CoreBundle\Security\Permissions\CorePermissions;
+use Mautic\CoreBundle\Translation\Translator;
 use MauticPlugin\MauticContentBlockBundle\Entity\ContentBlock;
 use MauticPlugin\MauticContentBlockBundle\Entity\ContentBlockRepository;
 use MauticPlugin\MauticContentBlockBundle\Model\ContentBlockModel;
@@ -16,7 +17,6 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
-use Symfony\Contracts\Translation\TranslatorInterface;
 
 final class ContentBlockModelTest extends TestCase
 {
@@ -94,7 +94,7 @@ final class ContentBlockModelTest extends TestCase
         $this->assertSame([6, 7], $deletedIds);
         $this->assertSame(
             [6, 7],
-            array_values(array_map(static fn (ContentBlock $block): ?int => $block->getId(), $deleted))
+            array_values(array_map(static fn (ContentBlock $block): ?int => $block->getId(), array_filter($deleted)))
         );
     }
 
@@ -114,7 +114,7 @@ final class ContentBlockModelTest extends TestCase
             $this->createMock(CorePermissions::class),
             $dispatcher,
             $this->createMock(UrlGeneratorInterface::class),
-            $this->createMock(TranslatorInterface::class),
+            $this->createMock(Translator::class),
             $this->createMock(UserHelper::class),
             $this->createMock(LoggerInterface::class),
             $this->createMock(CoreParametersHelper::class),

@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'name'        => 'Friendly Content Blocks Plugin',
     'description' => 'Reusable saved content blocks for the GrapesJS page/email builder.',
-    'version'     => '7.1.1',
+    'version'     => '7.2.0',
     'author'      => 'Friendly Automate',
 
     'routes' => [

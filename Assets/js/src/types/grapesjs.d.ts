@@ -13,6 +13,7 @@ export interface GrapesJSComponent {
   set(key: 'toolbar', value: GrapesJSToolbarItem[]): void;
   set(key: string, value: unknown): void;
   components?(): GrapesJSComponent[];
+  getAttributes(): Record<string, unknown>;
   toHTML(): string;
   /** Replaces this component in its parent; returns the new component(s). */
   replaceWith(definition: Record<string, unknown>): GrapesJSComponent[];
@@ -94,6 +95,9 @@ interface GrapesJSModal {
   onceClose(cb: () => void): void;
 }
 
+/** Only compared by identity. */
+type GrapesJSCssRule = object;
+
 export interface GrapesJSEditor {
   BlockManager:  GrapesJSBlockManager;
   DomComponents: GrapesJSDomComponents;
@@ -103,6 +107,10 @@ export interface GrapesJSEditor {
   Modal:         GrapesJSModal;
   Panels:        GrapesJSPanels;
   getSelected(): GrapesJSComponent | null;
+  Css:           { getAll(): { filter(keep: (rule: GrapesJSCssRule) => boolean): GrapesJSCssRule[] } };
+  getConfig():   { pluginsOpts?: { grapesjsmautic?: { mode?: string } } };
+  getCss(opts: { component: GrapesJSComponent; avoidProtected: boolean; onlyMatched: boolean; json: true }): GrapesJSCssRule[];
+  getCss(opts: { component: GrapesJSComponent; avoidProtected: boolean; rules: GrapesJSCssRule[] }): string;
   select(component: GrapesJSComponent): void;
   runCommand(name: string): void;
   getContainer(): HTMLElement | undefined;

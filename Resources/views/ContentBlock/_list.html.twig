@@ -17,6 +17,12 @@
                     }) -}}
                     {{- include('@MauticCore/Helper/tableheader.html.twig', {
                         'sessionVar': 'contentBlock',
+                        'orderBy':    'cb.blockType',
+                        'text':       'mautic.contentblock.type',
+                        'class':      'col-cb-type',
+                    }) -}}
+                    {{- include('@MauticCore/Helper/tableheader.html.twig', {
+                        'sessionVar': 'contentBlock',
                         'orderBy':    'cat.title',
                         'text':       'mautic.core.category',
                         'class':      'visible-md visible-lg col-cb-category',
@@ -77,6 +83,9 @@
                                        title="{{ 'mautic.contentblock.badge.static'|trans }}"></i>
                                 {% endif %}
                             </div>
+                        </td>
+                        <td class="col-cb-type">
+                            <span class="label label-{{ 'html' == item.blockType.value ? 'info' : 'default' }}">{{ ('mautic.contentblock.type.' ~ item.blockType.value)|trans }}</span>
                         </td>
                         <td class="visible-md visible-lg">
                             {%- set category = item.category -%}
