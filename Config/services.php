@@ -20,6 +20,7 @@ return function (ContainerConfigurator $configurator): void {
         'DependencyInjection',
         'DTO',
         'Entity',
+        'Enum',
         'Event',
         'Exception',
         'Migration',

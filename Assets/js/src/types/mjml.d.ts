@@ -24,5 +24,6 @@ declare global {
     CbLinkedPreview?: {
       frame: (doc: Document, html: string) => HTMLIFrameElement;
     };
+    CbHtmlBlock?: typeof import('../common/html-block');
   }
 }

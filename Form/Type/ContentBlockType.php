@@ -7,9 +7,11 @@ namespace MauticPlugin\MauticContentBlockBundle\Form\Type;
 use Mautic\CoreBundle\Form\Type\FormButtonsType;
 use Mautic\CoreBundle\Form\Type\YesNoButtonGroupType;
 use MauticPlugin\MauticContentBlockBundle\Entity\ContentBlock;
+use MauticPlugin\MauticContentBlockBundle\Enum\BlockType;
 use MauticPlugin\MauticContentBlockBundle\Service\ThemeMjmlProvider;
 use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
+use Symfony\Component\Form\Extension\Core\Type\EnumType;
 use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\Extension\Core\Type\TextareaType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
@@ -72,16 +74,29 @@ class ContentBlockType extends AbstractType
                 'attr'       => [
                     'class'     => 'form-control',
                     'rows'      => 22,
-                    'maxlength' => 30000,
+                    'maxlength' => ContentBlock::CONTENT_MAX_LENGTH,
                     'style'     => "font-family:'Courier New',monospace;font-size:12px;line-height:1.5;resize:vertical;",
                 ],
                 'required'    => false,
                 'empty_data'  => '',
                 'constraints' => [
-                    new Length(max: 30000),
+                    new Length(max: ContentBlock::CONTENT_MAX_LENGTH),
                 ],
             ])
             ->add('buttons', FormButtonsType::class);
+
+        // The type is fixed once the block exists: its code is only valid for that type.
+        $block = $options['data'] ?? null;
+        if (!$block instanceof ContentBlock || null === $block->getId()) {
+            $builder->add('blockType', EnumType::class, [
+                'class'        => BlockType::class,
+                'label'        => 'mautic.contentblock.type',
+                'label_attr'   => ['class' => 'control-label'],
+                'choice_label' => static fn (BlockType $type): string => 'mautic.contentblock.type.'.$type->value,
+                'expanded'     => true,
+                'empty_data'   => BlockType::MJML->value,
+            ]);
+        }
 
         if (!empty($options['action'])) {
             $builder->setAction($options['action']);

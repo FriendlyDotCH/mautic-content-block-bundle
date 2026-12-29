@@ -6,9 +6,10 @@ import {
   iconToMedia,
   type SvgIconKey,
 } from './common/icons';
+import { hasSections, htmlBlockContent, isHtmlSaveable } from './common/html-block';
 import { NO_THEME, buildDocument, extractFragment, loadMjml, type ThemeParts } from './common/mjml';
 import { linkedPreviewFrame } from './common/preview-html';
-import type { ContentBlock, LinkedBlock } from './types/api';
+import type { BlockType, ContentBlock, LinkedBlock } from './types/api';
 import type { GrapesJSEditor, GrapesJSComponent, GrapesJSBlockDefinition } from './types/grapesjs.d';
 
 // ── Mautic page globals ──────────────────────────────────────────────────────
@@ -36,6 +37,12 @@ const LINKED_TYPE      = 'cb-linked';
 // Only the numeric id, and only when it is the entire content of the mj-raw.
 const LINKED_TOKEN_RE  = /^\s*\{contentblock=(\d+)\}\s*$/;
 
+// The markup of the open builder: MJML for emails, HTML for landing pages.
+let blockType: BlockType = 'mjml';
+
+// Decided once per builder opening, so dropping or deleting a section does not change the rule.
+let sectionsOnly = false;
+
 // Loaded block data, keyed by id — powers the right-click edit/delete menu.
 const blockCache = new Map<number, ContentBlock>();
 
@@ -46,6 +53,9 @@ let copyBlocks: ContentBlock[] | null = null;
 // null until the one fetch per builder opening resolves.
 let linkedBlocks: Record<string, LinkedBlock> | null = null;
 let linkedEditUrl: string | null = null;
+
+// Whether the last load failed, so the tab does not claim there are no blocks.
+let loadFailed = false;
 
 // The currently-active editor (one builder open at a time); used by the
 // document-level context-menu handler which is bound only once.
@@ -156,7 +166,7 @@ function buildLibraryEl(editor: GrapesJSEditor): HTMLElement {
   el.innerHTML =
     '<div class="cb-lib__head">' +
     '<input class="cb-lib__search" type="search" placeholder="Search blocks…" aria-label="Search content blocks">' +
-    '<button class="cb-lib__import" type="button" title="Import MJML Block">' +
+    `<button class="cb-lib__import" type="button" title="Import ${blockType.toUpperCase()} Block">` +
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
     'stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/>' +
     '<line x1="5" y1="12" x2="19" y2="12"/></svg></button>' +
@@ -199,26 +209,31 @@ function renderLibrary(editor: GrapesJSEditor): void {
   if (!body) return;
   body.innerHTML = '';
 
-  if (copyBlocks === null && linkedBlocks === null) {
+  if (copyBlocks === null || linkedBlocks === null) {
     body.appendChild(message('Loading…'));
     return;
+  }
+
+  if (loadFailed) {
+    body.appendChild(message('Could not load all content blocks. Close and reopen the builder to try again.'));
   }
 
   const q       = searchTerm.trim().toLowerCase();
   const matches = (...fields: string[]) => !q || fields.some(f => f.toLowerCase().includes(q));
 
-  const copies = (copyBlocks ?? [])
+  const copies = copyBlocks
     .filter(b => matches(b.name, categoryOf(b)))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const linked = Object.values(linkedBlocks ?? {})
+  const linked = Object.values(linkedBlocks)
     .filter(b => matches(b.name, `{contentblock=${b.id}}`))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   if (!copies.length && !linked.length) {
-    const total = (copyBlocks?.length ?? 0) + Object.keys(linkedBlocks ?? {}).length;
+    const total = copyBlocks.length + Object.keys(linkedBlocks).length;
+    if (!total && loadFailed) return;
     body.appendChild(message(total
       ? `No blocks match “${searchTerm.trim()}”.`
-      : 'No content blocks yet. Select a section and use “Save as Block” in its toolbar, or import MJML with +.'));
+      : 'No content blocks yet. Select a section and use “Save as Block” in its toolbar, or import code with +.'));
     return;
   }
 
@@ -306,16 +321,20 @@ async function fetchWithRetry(url: string, options: RequestInit, retries = 3): P
   }
 }
 
-async function loadCopyBlocks(): Promise<void> {
+/** Resolves to false when the blocks could not be loaded. */
+async function loadCopyBlocks(editor: GrapesJSEditor): Promise<boolean> {
   try {
-    const response = await fetchWithRetry(LIST_ENDPOINT, {
+    const response = await fetchWithRetry(`${LIST_ENDPOINT}?type=${blockType}`, {
       headers:     { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
       credentials: 'same-origin',
     });
 
-    if (!response.ok) { copyBlocks = []; return; }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const data = await response.json() as unknown;
+    // A slow response must not fill the library of a builder opened in the meantime.
+    if (currentEditor !== editor) return true;
+
     const blocks: ContentBlock[] = Array.isArray(data)
       ? (data as ContentBlock[])
       : ((data as Record<string, unknown>).blocks as ContentBlock[] | undefined) ?? [];
@@ -323,16 +342,21 @@ async function loadCopyBlocks(): Promise<void> {
     copyBlocks = blocks.filter(b => !b.linked);
     blockCache.clear();
     copyBlocks.forEach(b => blockCache.set(b.id, b));
+    return true;
   } catch {
-    /* silent — the tab shows its empty state on failure */
-    copyBlocks = [];
+    if (currentEditor === editor) copyBlocks = [];
+    return false;
   }
 }
 
 // Re-sync the tab after a create / update / delete. A block's copy/linked mode is set on its
 // edit page, but a saved or deleted block may be linked, so both lists are refetched.
 function reloadBlocks(editor: GrapesJSEditor): Promise<void> {
-  return Promise.all([loadCopyBlocks(), loadLinkedBlocks()]).then(() => {
+  if (currentEditor !== editor) return Promise.resolve();
+
+  return Promise.all([loadCopyBlocks(editor), loadLinkedBlocks(editor)]).then(loaded => {
+    if (currentEditor !== editor) return;
+    loadFailed = loaded.includes(false);
     renderLibrary(editor);
     refreshLinkedComponents(editor);
   });
@@ -340,11 +364,19 @@ function reloadBlocks(editor: GrapesJSEditor): Promise<void> {
 
 // ── Save command + toolbar button ────────────────────────────────────────────
 
+const MJML_SAVEABLE: Record<string, boolean> = { 'mj-section': true, 'mj-hero': true };
+
+function isSaveable(component: GrapesJSComponent): boolean {
+  return blockType === 'html'
+    ? isHtmlSaveable(component, sectionsOnly)
+    : !!MJML_SAVEABLE[component.get('type') ?? ''];
+}
+
 function addSaveAsBlockCommand(editor: GrapesJSEditor): void {
   editor.Commands.add(COMMAND_SAVE, {
     run(ed: GrapesJSEditor) {
       const component = ed.getSelected();
-      if (!component) return;
+      if (!component || !isSaveable(component)) return;
 
       const content = buildModalContent(ed, component);
       ed.Modal.open({ title: 'Save as Block', content });
@@ -352,9 +384,8 @@ function addSaveAsBlockCommand(editor: GrapesJSEditor): void {
     },
   });
 
-  const SAVEABLE: Record<string, boolean> = { 'mj-section': true, 'mj-hero': true };
   editor.on('component:selected', component => {
-    if (!SAVEABLE[component.get('type') ?? '']) return;
+    if (!isSaveable(component)) return;
 
     const toolbar = component.get('toolbar') ?? [];
     if (toolbar.some(t => t.command === COMMAND_SAVE)) return;
@@ -393,7 +424,7 @@ function performUpsert(
 
   const token   = typeof mauticAjaxCsrf !== 'undefined' ? mauticAjaxCsrf : '';
   const url     = id === null ? SAVE_ENDPOINT : `${SAVE_ENDPOINT}/${id}`;
-  const payload = JSON.stringify({ name, icon, htmlContent, ...extra });
+  const payload = JSON.stringify({ name, blockType, icon, htmlContent, ...extra });
 
   fetch(url, {
     method:      'POST',
@@ -568,6 +599,11 @@ function linkSection(
   });
 }
 
+const HTML_SAVE_HINT =
+  '<p style="margin:14px 0 0;font-size:12px;color:#aaa;line-height:1.5;">Saved as HTML with the styles ' +
+  'set in the builder. Use it on pages with the same theme. Styles belong to CSS classes, so dropping ' +
+  'the block can also change other sections that use the same classes.</p>';
+
 function buildModalContent(editor: GrapesJSEditor, component: GrapesJSComponent): HTMLElement {
   const wrap = document.createElement('div');
   wrap.innerHTML =
@@ -576,12 +612,13 @@ function buildModalContent(editor: GrapesJSEditor, component: GrapesJSComponent)
     'width:100%;box-sizing:border-box;padding:8px 10px;border-radius:4px;' +
     'border:1px solid #aaa;background:#fff;color:#333;font-size:14px;outline:none;">' +
 
+    (blockType === 'html' ? HTML_SAVE_HINT :
     '<label style="display:block;margin:14px 0 6px;font-size:12px;color:#aaa;">Block type</label>' +
     kindOption('copy', 'Copy block', true,
       'Inserted as an editable copy. Later changes to the block do not affect emails already using it.') +
     kindOption('linked', 'Linked block', false,
       'This section is replaced by a link to the block. Edits to the block reach every email ' +
-      'using it, each time one is sent. Edit it on the block page, not in the email.') +
+      'using it, each time one is sent. Edit it on the block page, not in the email.')) +
 
     '<label style="display:block;margin:14px 0 6px;font-size:12px;color:#aaa;">' +
     'Icon <span style="opacity:.6;">(optional — click to select, click again to clear)</span></label>' +
@@ -616,6 +653,11 @@ function buildModalContent(editor: GrapesJSEditor, component: GrapesJSComponent)
     if (!name) { showErr('Please enter a name.'); return; }
     errEl.style.display = 'none';
 
+    if (blockType === 'html') {
+      performUpsert(editor, null, name, getIcon(), htmlBlockContent(editor, component), saveBtn, errEl);
+      return;
+    }
+
     const mjml = component.toHTML();
     if (!isLinked()) {
       performUpsert(editor, null, name, getIcon(), mjml, saveBtn, errEl);
@@ -643,16 +685,19 @@ function buildModalContent(editor: GrapesJSEditor, component: GrapesJSComponent)
   return wrap;
 }
 
-// ── MJML modal — shared by Import (create) and right-click Edit (update) ──────
+// ── Code modal — shared by Import (create) and right-click Edit (update) ──────
 
-interface MjmlModalInitial {
+interface CodeModalInitial {
   name: string;
   icon: string;
-  mjml: string;
+  code: string;
   id:   number | null;
 }
 
-function buildMjmlModalContent(editor: GrapesJSEditor, initial?: MjmlModalInitial): HTMLElement {
+function buildCodeModalContent(editor: GrapesJSEditor, initial?: CodeModalInitial): HTMLElement {
+  const label       = blockType.toUpperCase();
+  const placeholder = blockType === 'html' ? '<section>…</section>' : '<mj-section>…</mj-section>';
+
   const wrap = document.createElement('div');
   wrap.innerHTML =
     '<label style="display:block;margin-bottom:6px;font-size:12px;color:#aaa;">Block name</label>' +
@@ -665,8 +710,8 @@ function buildMjmlModalContent(editor: GrapesJSEditor, initial?: MjmlModalInitia
 
     `<div class="cb-icon-picker">${buildPickerHTML()}</div>` +
 
-    '<label style="display:block;margin:14px 0 6px;font-size:12px;color:#aaa;">MJML code</label>' +
-    '<textarea class="cb-mjml" placeholder="<mj-section>…</mj-section>" style="' +
+    `<label style="display:block;margin:14px 0 6px;font-size:12px;color:#aaa;">${label} code</label>` +
+    `<textarea class="cb-code" placeholder="${placeholder}" style="` +
     'width:100%;box-sizing:border-box;min-height:180px;padding:8px 10px;border-radius:4px;' +
     'border:1px solid #555;background:#1e2428;color:#e0e0e0;font-family:monospace;' +
     'font-size:12px;line-height:1.5;resize:vertical;outline:none;"></textarea>' +
@@ -680,13 +725,13 @@ function buildMjmlModalContent(editor: GrapesJSEditor, initial?: MjmlModalInitia
     '<div class="cb-err" style="color:#e07070;font-size:12px;margin-top:10px;display:none;"></div>';
 
   const nameInput = wrap.querySelector<HTMLInputElement>('.cb-name')!;
-  const mjmlInput = wrap.querySelector<HTMLTextAreaElement>('.cb-mjml')!;
+  const codeInput = wrap.querySelector<HTMLTextAreaElement>('.cb-code')!;
   const saveBtn   = wrap.querySelector<HTMLButtonElement>('.cb-save')!;
   const cancelBtn = wrap.querySelector<HTMLButtonElement>('.cb-cancel')!;
   const errEl     = wrap.querySelector<HTMLDivElement>('.cb-err')!;
 
   nameInput.value = initial?.name ?? '';
-  mjmlInput.value = initial?.mjml ?? '';
+  codeInput.value = initial?.code ?? '';
   const targetId  = initial?.id ?? null;
 
   const getIcon = wireIconPicker(wrap, initial?.icon ?? '');
@@ -695,11 +740,11 @@ function buildMjmlModalContent(editor: GrapesJSEditor, initial?: MjmlModalInitia
 
   const doSave = () => {
     const name = nameInput.value.trim();
-    const mjml = mjmlInput.value.trim();
+    const code = codeInput.value.trim();
     if (!name) { showErr('Please enter a block name.'); return; }
-    if (!mjml) { showErr('Please paste MJML code.'); return; }
+    if (!code) { showErr(`Please paste ${label} code.`); return; }
     errEl.style.display = 'none';
-    performUpsert(editor, targetId, name, getIcon(), mjml, saveBtn, errEl);
+    performUpsert(editor, targetId, name, getIcon(), code, saveBtn, errEl);
   };
 
   saveBtn.addEventListener('click', doSave);
@@ -711,11 +756,11 @@ function buildMjmlModalContent(editor: GrapesJSEditor, initial?: MjmlModalInitia
   return wrap;
 }
 
-function addImportMjmlCommand(editor: GrapesJSEditor): void {
+function addImportCommand(editor: GrapesJSEditor): void {
   editor.Commands.add(COMMAND_IMPORT, {
     run(ed: GrapesJSEditor) {
-      const content = buildMjmlModalContent(ed);
-      ed.Modal.open({ title: 'Import MJML Block', content });
+      const content = buildCodeModalContent(ed);
+      ed.Modal.open({ title: `Import ${blockType.toUpperCase()} Block`, content });
       setTimeout(() => content.querySelector<HTMLInputElement>('.cb-name')?.focus(), 60);
     },
   });
@@ -727,15 +772,15 @@ function addImportMjmlCommand(editor: GrapesJSEditor): void {
                 '<polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/>' +
                 '<path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg>',
     command:    COMMAND_IMPORT,
-    attributes: { title: 'Import MJML Block' },
+    attributes: { title: `Import ${blockType.toUpperCase()} Block` },
   });
 }
 
 function openEditModal(editor: GrapesJSEditor, block: ContentBlock): void {
-  const content = buildMjmlModalContent(editor, {
+  const content = buildCodeModalContent(editor, {
     name: block.name,
     icon: block.icon ?? '',
-    mjml: block.htmlContent,
+    code: block.htmlContent,
     id:   block.id,
   });
   editor.Modal.open({ title: 'Edit Block', content });
@@ -827,19 +872,26 @@ function bindContextMenuOnce(): void {
 // send time. In the canvas we paint the real compiled HTML so the email still reads as a
 // whole, but read-only: the one place to change it is the block's own edit page.
 
-async function loadLinkedBlocks(): Promise<void> {
+async function loadLinkedBlocks(editor: GrapesJSEditor): Promise<boolean> {
+  // Linked blocks are MJML only.
+  if (blockType === 'html') { linkedBlocks = {}; return true; }
+
   try {
     const response = await fetchWithRetry(LINKED_ENDPOINT, {
       headers:     { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
       credentials: 'same-origin',
     });
-    if (!response.ok) { linkedBlocks = {}; return; }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const data = await response.json() as { blocks?: Record<string, LinkedBlock>; editUrl?: string | null };
+    if (currentEditor !== editor) return true;
+
     linkedBlocks  = data.blocks ?? {};
     linkedEditUrl = data.editUrl ?? null;
+    return true;
   } catch {
-    linkedBlocks = {};
+    if (currentEditor === editor) linkedBlocks = {};
+    return false;
   }
 }
 
@@ -1065,20 +1117,27 @@ function init(): void {
     window.MauticGrapesJsPlugins.push({
       name:   PLUGIN_NAME,
       plugin: (editor: GrapesJSEditor) => {
-        if (!editor.DomComponents.getType('mj-section')) {
-          return;
-        }
+        const isMjml = !!editor.DomComponents.getType('mj-section');
+        // Emails with an HTML theme have no content blocks.
+        if (!isMjml && editor.getConfig().pluginsOpts?.grapesjsmautic?.mode !== 'page-html') return;
+
+        blockType     = isMjml ? 'mjml' : 'html';
         currentEditor = editor;
         // Module state outlives a builder: Mautic opens a fresh editor per email.
         libraryEl    = null;
         copyBlocks   = null;
         linkedBlocks = null;
+        loadFailed   = false;
+        sectionsOnly = false;
+        editor.on('load', () => { if (currentEditor === editor) sectionsOnly = hasSections(editor); });
 
-        registerLinkedType(editor);
-        allowLinkedInContainers(editor);
-        relaxContainerInstances(editor);
+        if (blockType === 'mjml') {
+          registerLinkedType(editor);
+          allowLinkedInContainers(editor);
+          relaxContainerInstances(editor);
+        }
         addSaveAsBlockCommand(editor);
-        addImportMjmlCommand(editor);
+        addImportCommand(editor);
         addLibraryTab(editor);
         bindContextMenuOnce();
 
@@ -1096,5 +1155,6 @@ if (document.readyState === 'loading') {
   init();
 }
 
-// Exposed for tests (see Tests/js/contentblocks-preview.test.cjs).
+// Exposed for tests (see contentblocks-preview.test.cjs and contentblocks-html-block.test.cjs in Tests/js/).
 window.CbLinkedPreview = { frame: linkedPreviewFrame };
+window.CbHtmlBlock = { hasSections, isHtmlSaveable, htmlBlockContent };

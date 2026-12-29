@@ -161,7 +161,7 @@ a released migration; add a new `Version_X_Y_Z` class instead.
 ```bash
 npm run typecheck
 npm run build          # watch leaves unminified dev builds with source maps in dist/
-node Tests/js/contentblocks-editor.test.cjs
+node --test Tests/js/*.test.cjs
 ddev exec bin/phpunit plugins/MauticContentBlockBundle/Tests/Unit
 ```
 
@@ -188,6 +188,20 @@ Assets/js/
     └── *.js                      # Built output, committed. Do not edit by hand.
 ```
 
+## Block types
+
+The type is chosen when a block is created and cannot be changed later. Each builder lists only its own type.
+
+- **MJML**: for the MJML email builder.
+- **HTML**: for the landing page builder. Always a copy, never linked. Themes that mark sections with
+  `data-section-wrapper` allow saving only those sections. Other themes allow any element. Table parts
+  such as rows and cells can never be saved.
+
+Emails with an HTML theme have no content blocks.
+
+HTML blocks contain the styles set in the builder, but not the theme's CSS, so use them within the same
+theme. The builder removes `<script>` tags when a block is dropped. Their styles also apply to other elements with the same class on the page.
+
 ## Content Blocks tab in the builder
 
 Blocks are not in the core **Blocks** panel. They have their own tab in the sidebar's view
@@ -197,7 +211,8 @@ MJML blocks. Mautic 5's builder has no Settings view, so there the tab sits betw
 Layers. Copy blocks are grouped by category once there is more than one; linked blocks
 follow in their own section with their `{contentblock=<id>}` token, showing their own icon
 with a small chain badge. Drag a row onto the canvas
-as usual; right-click a copy block to edit or delete it; **+** imports MJML.
+as usual; right-click a copy block to edit or delete it; **+** imports MJML or HTML,
+depending on the builder.
 
 ### Save as Block
 
@@ -214,7 +229,7 @@ drag and drop. Anything that expects them in `editor.BlockManager.getAll()` will
 
 ## Copy blocks vs linked blocks
 
-Every block is one of two kinds, set by the **Linked block** toggle on the form.
+Every MJML block is one of two kinds, set by the **Linked block** toggle on the form.
 
 | | Copy block (default) | Linked block |
 |---|---|---|
@@ -292,11 +307,12 @@ Theme parts come from `GET /s/content-blocks/editor/theme/{theme}`
 ### Tests
 
 ```bash
-node plugins/MauticContentBlockBundle/Tests/js/contentblocks-editor.test.cjs   # build first
-ddev exec bin/phpunit plugins/MauticContentBlockBundle/Tests/Unit              # token matching, config fallbacks
+(cd plugins/MauticContentBlockBundle && npm install && node --test Tests/js/*.test.cjs)  # build first
+ddev exec bin/phpunit plugins/MauticContentBlockBundle/Tests/Unit             # token matching, config fallbacks
 ```
 
-The JS test runs against the built `dist/` bundles (including `dist/mjml-browser.js`), so build first.
+The JS tests run against the built `dist/` bundles (including `dist/mjml-browser.js`), so build first.
+`contentblocks-html-roundtrip.test.cjs` also uses the real GrapesJS in jsdom.
 
 ### Adding a new script
 

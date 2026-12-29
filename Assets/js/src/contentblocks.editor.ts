@@ -11,6 +11,8 @@
  * Unlike the snippet editor there is no compile-before-submit step: a content block stores
  * its MJML source and GrapesJS compiles it when the block is dropped into an email, so the
  * saved value is simply what is in the textarea. Nothing compiled can go stale.
+ *
+ * HTML blocks need none of this: their code is previewed as it is.
  */
 
 import './types/mjml.d';
@@ -25,6 +27,8 @@ const STARTER_MJML = [
   '  </mj-column>',
   '</mj-section>',
 ].join('\n');
+
+const HTML_PLACEHOLDER = '<section>\n  <h2>Your reusable block goes here.</h2>\n</section>';
 
 const themeCache = new Map<string, Promise<ThemeParts>>();
 
@@ -75,6 +79,11 @@ function init(): void {
 
   if (!mjmlField) return;
 
+  // New blocks have the type choice; saved ones have a fixed type.
+  const isHtml = (): boolean =>
+    (root.querySelector<HTMLInputElement>('input[name="content_block[blockType]"]:checked')?.value
+      ?? root.dataset['blockType']) === 'html';
+
   // A linked block is referenced by {contentblock=<id>} and injected at send time, so its
   // compiled HTML must be submitted with the form. A copy block stores MJML only.
   const isLinked = (): boolean =>
@@ -93,10 +102,26 @@ function init(): void {
     }
   };
 
+  const showHtmlPreview = (): void => {
+    const html = mjmlField.value;
+    showPreview(html.trim() ? html : '');
+
+    if (/<script/i.test(html)) {
+      setStatus('&lt;script&gt; tags are removed when the block is dropped in a builder. Put scripts in the theme instead.', 'warning');
+    } else {
+      setStatus('Shown without theme styles. In a builder, the block also uses the styles of the page or email theme.', 'info');
+    }
+  };
+
   let compileRun = 0;
 
   function compile(): Promise<void> {
     const run = ++compileRun;
+
+    if (isHtml()) {
+      showHtmlPreview();
+      return Promise.resolve();
+    }
 
     if (!mjmlField!.value.trim()) {
       setStatus('Enter MJML (body-level elements such as &lt;mj-section&gt;).', 'warning');
@@ -145,7 +170,9 @@ function init(): void {
           );
         }
       })
-      .catch((e: Error) => setStatus(`Could not compile: ${e.message}`, 'danger'));
+      .catch((e: Error) => {
+        if (run === compileRun) setStatus(`Could not compile: ${e.message}`, 'danger');
+      });
   }
 
   const compileLater = debounce(() => void compile(), 400);
@@ -154,6 +181,28 @@ function init(): void {
     if (usage) usage.style.display = isLinked() ? '' : 'none';
     void compile();
   };
+
+  /**
+   * Disabled fields are not submitted, so an HTML block never carries a theme, link or compiled
+   * HTML chosen before switching. Switching back to MJML brings the choices back.
+   */
+  const applyType = (): void => {
+    const html = isHtml();
+    root.querySelectorAll<HTMLElement>('.cb-mjml-only').forEach(part => {
+      part.style.display = html ? 'none' : '';
+      part.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')
+        .forEach(field => { field.disabled = html; });
+    });
+
+    mjmlField.placeholder = html ? HTML_PLACEHOLDER : '';
+    if (html && mjmlField.value === STARTER_MJML) mjmlField.value = '';
+    if (!html && !mjmlField.value.trim()) mjmlField.value = STARTER_MJML;
+
+    applyLinkedMode();
+  };
+
+  root.querySelectorAll<HTMLInputElement>('input[name="content_block[blockType]"]')
+    .forEach(input => input.addEventListener('change', applyType));
 
   root.querySelectorAll<HTMLInputElement>('input[name="content_block[linked]"]')
     .forEach(input => input.addEventListener('change', applyLinkedMode));
@@ -171,7 +220,8 @@ function init(): void {
       const sel   = document.getElementById('content_block_theme') as HTMLSelectElement | null;
       const live  = document.querySelector<HTMLInputElement>('input[name="content_block[linked]"]:checked');
 
-      if (!form || !field || event.target !== form.form || live?.value !== '1') return;
+      // The field is disabled for HTML blocks.
+      if (!form || !field || field.disabled || event.target !== form.form || live?.value !== '1') return;
 
       const theme = themeResolved.get(sel?.value ?? '');
       if (!window.mjml || !theme) return; // the async compile already wrote the best available result
@@ -205,9 +255,7 @@ function init(): void {
     mjmlField.selectionStart = mjmlField.selectionEnd = s + 2;
   });
 
-  if (!mjmlField.value.trim()) mjmlField.value = STARTER_MJML;
-
-  applyLinkedMode();
+  applyType();
 }
 
 // Mautic injects the edit form into #app-content by AJAX, often after this bodyClose

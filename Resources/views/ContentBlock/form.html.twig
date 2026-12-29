@@ -18,6 +18,7 @@
    and must not load on every admin page. #}
 <div class="box-layout" id="cb-mjml-editor"
      data-mjml-lib="{{ getAssetUrl('plugins/MauticContentBlockBundle/Assets/js/dist/mjml-browser.js') }}"
+     data-block-type="{{ form.vars.data.blockType.value }}"
      data-theme-url="{{ path('mautic_contentblock_editor_theme', {'theme': '__THEME__'}) }}">
 
     <div class="col-md-12 height-auto">
@@ -27,12 +28,37 @@
                 <div class="col-sm-6">
                     {{ form_row(form.name) }}
                 </div>
-                <div class="col-sm-6">
+                {# .cb-mjml-only parts are hidden for HTML blocks by contentblocks.editor.ts #}
+                <div class="col-sm-6 cb-mjml-only">
                     {{ form_row(form.theme) }}
                 </div>
             </div>
 
-            <div class="row">
+            <div class="form-group">
+                <label class="control-label">{% trans %}mautic.contentblock.type{% endtrans %}</label>
+                {% if form.blockType is defined %}
+                    <div class="row">
+                        {% for choice in form.blockType %}
+                            <div class="col-sm-6">
+                                <label for="{{ choice.vars.id }}" class="panel panel-default pa-sm" style="display:block;width:100%;cursor:pointer;font-weight:normal;">
+                                    {{ form_widget(choice) }}
+                                    <strong>{{ choice.vars.label|trans }}</strong><br>
+                                    <span class="text-muted small">{{ (choice.vars.label ~ '.help')|trans }}</span>
+                                </label>
+                            </div>
+                        {% endfor %}
+                    </div>
+                    {{ form_errors(form.blockType) }}
+                {% else %}
+                    {% set typeLabel = 'mautic.contentblock.type.' ~ form.vars.data.blockType.value %}
+                    <div id="cb-block-type">
+                        <span class="label label-default">{{ typeLabel|trans }}</span>
+                        <span class="text-muted small">{{ (typeLabel ~ '.help')|trans }}</span>
+                    </div>
+                {% endif %}
+            </div>
+
+            <div class="row cb-mjml-only">
                 <div class="col-sm-6">
                     {{ form_row(form.linked) }}
                 </div>
@@ -102,7 +128,7 @@
                 </div>
             </div>
 
-            <details class="mt-md mb-lg">
+            <details class="mt-md mb-lg cb-mjml-only">
                 <summary class="text-muted" style="cursor:pointer; display:list-item;">
                     {% trans %}mautic.contentblock.compiled{% endtrans %}
                 </summary>
@@ -114,7 +140,7 @@
                           style="font-family:'Courier New',monospace;font-size:12px;line-height:1.5;background:#f7f7f7;"></textarea>
             </details>
 
-            {{ form_widget(form.compiledHtml) }}
+            <div class="cb-mjml-only">{{ form_widget(form.compiledHtml) }}</div>
 
         </div>
     </div>
